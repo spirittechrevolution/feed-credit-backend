@@ -1,0 +1,706 @@
+Parfait ! Une approche plus propre et maîtrisée sans dépendance Firebase. Tu veux une stack 100% open source et auto-hébergée 👍
+
+Je vais te fournir une architecture complète avec :
+
+Keycloak pour l'auth (OAuth2, OIDC)
+
+PostgreSQL avec Docker
+
+Service de push notifications maison (WebSockets + Service Workers)
+
+SMS via ton service externe
+
+Docker Compose complet
+
+🐳 1. Docker Compose complet
+docker-compose.yml
+yaml
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: credit_postgres
+    environment:
+      POSTGRES_DB: credit_alimentaire
+      POSTGRES_USER: credit_user
+      POSTGRES_PASSWORD: credit_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - credit_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U credit_user -d credit_alimentaire"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:22.0.5
+    container_name: credit_keycloak
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: credit_user
+      KC_DB_PASSWORD: credit_password
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin123
+      KC_HOSTNAME: localhost
+      KC_HTTP_ENABLED: "true"
+    command: start-dev
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - credit_network
+
+  backend:
+    build: .
+    container_name: credit_backend
+    environment:
+      NODE_ENV: production
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: credit_alimentaire
+      DB_USER: credit_user
+      DB_PASSWORD: credit_password
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: credit-realm
+      KEYCLOAK_CLIENT_ID: credit-backend
+      KEYCLOAK_CLIENT_SECRET: your-client-secret
+      SMS_API_URL: https://your-sms-service.com/api
+      SMS_API_KEY: your-sms-api-key
+      PUSH_SERVER_URL: http://localhost:3001
+    ports:
+      - "3000:3000"
+      - "3001:3001"  # WebSocket pour push notifications
+    depends_on:
+      - postgres
+      - keycloak
+      - redis
+    networks:
+      - credit_network
+
+  redis:
+    image: redis:7-alpine
+    container_name: credit_redis
+    ports:
+      - "6379:6379"
+    networks:
+      - credit_network
+    volumes:
+      - redis_data:/data
+
+  nginx:
+    image: nginx:alpine
+    container_name: credit_nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf
+      - ./ssl:/etc/nginx/ssl
+    depends_on:
+      - backend
+    networks:
+      - credit_network
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  credit_network:
+    driver: bridge
+🔐 2. Keycloak Configuration
+keycloak-setup.json (à importer dans Keycloak)
+json
+{
+  "realm": "credit-realm",
+  "enabled": true,
+  "displayName": "Crédit Alimentaire",
+  "users": [
+    {
+      "username": "admin",
+      "enabled": true,
+      "email": "admin@creditalimentaire.com",
+      "firstName": "Admin",
+      "lastName": "System",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "admin123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["admin"]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "credit-backend",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "your-client-secret",
+      "redirectUris": ["http://localhost:3000/*"],
+      "publicClient": false,
+      "serviceAccountsEnabled": true
+    },
+    {
+      "clientId": "credit-mobile",
+      "enabled": true,
+      "publicClient": true,
+      "redirectUris": ["com.creditapp://oauth/*"],
+      "webOrigins": ["*"]
+    }
+  ],
+  "roles": {
+    "realm": [
+      {
+        "name": "admin",
+        "description": "Administrator role"
+      },
+      {
+        "name": "user",
+        "description": "Regular user role"
+      }
+    ]
+  }
+}
+📡 3. Push Notification Service (WebSocket maison)
+src/services/pushService.js
+javascript
+const WebSocket = require('ws');
+const Redis = require('ioredis');
+const { v4: uuidv4 } = require('uuid');
+
+class PushNotificationService {
+  constructor() {
+    this.wss = null;
+    this.clients = new Map(); // userId -> Set of WebSocket connections
+    this.redis = new Redis({
+      host: process.env.REDIS_HOST || 'redis',
+      port: 6379
+    });
+  }
+
+  initialize(server) {
+    this.wss = new WebSocket.Server({ server, path: '/push' });
+    
+    this.wss.on('connection', (ws, req) => {
+      const userId = this.getUserIdFromToken(req);
+      if (!userId) {
+        ws.close();
+        return;
+      }
+
+      // Stocker la connexion
+      if (!this.clients.has(userId)) {
+        this.clients.set(userId, new Set());
+      }
+      this.clients.get(userId).add(ws);
+
+      // Gérer les messages du client (keepalive, etc.)
+      ws.on('message', (data) => {
+        const message = JSON.parse(data);
+        if (message.type === 'ping') {
+          ws.send(JSON.stringify({ type: 'pong', timestamp: Date.now() }));
+        }
+      });
+
+      ws.on('close', () => {
+        this.clients.get(userId)?.delete(ws);
+        if (this.clients.get(userId)?.size === 0) {
+          this.clients.delete(userId);
+        }
+      });
+    });
+
+    // Écouter les messages Redis pour cross-instance
+    this.redis.subscribe('push_notifications');
+    this.redis.on('message', (channel, message) => {
+      const { userId, notification } = JSON.parse(message);
+      this.sendToUser(userId, notification);
+    });
+  }
+
+  async sendToUser(userId, notification) {
+    const userConnections = this.clients.get(userId);
+    if (userConnections && userConnections.size > 0) {
+      const payload = JSON.stringify({
+        type: 'notification',
+        data: notification,
+        timestamp: Date.now()
+      });
+      
+      userConnections.forEach(ws => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(payload);
+        }
+      });
+      return true;
+    }
+    
+    // Stocker en Redis pour delivery différé
+    await this.redis.lpush(`pending_notifications:${userId}`, JSON.stringify(notification));
+    return false;
+  }
+
+  async sendToAll(notification, role = null) {
+    // Implémenter broadcast si nécessaire
+    const users = await this.getAllActiveUsers(role);
+    for (const userId of users) {
+      await this.sendToUser(userId, notification);
+    }
+  }
+
+  getUserIdFromToken(req) {
+    // Extraire JWT du header ou de l'URL
+    const token = req.headers.authorization?.split(' ')[1] || 
+                  new URL(req.url, `http://${req.headers.host}`).searchParams.get('token');
+    
+    if (!token) return null;
+    
+    // Vérifier token avec Keycloak
+    try {
+      const decoded = jwt.verify(token, process.env.KEYCLOAK_PUBLIC_KEY);
+      return decoded.sub;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  async getAllActiveUsers(role = null) {
+    // Récupérer depuis PostgreSQL
+    const { User } = require('../models');
+    const where = { is_active: true };
+    if (role) where.role = role;
+    
+    const users = await User.findAll({ where, attributes: ['id'] });
+    return users.map(u => u.id);
+  }
+}
+
+module.exports = new PushNotificationService();
+📱 4. Service Worker pour le frontend/mobile
+public/sw.js (pour PWA/Web)
+javascript
+// Service Worker pour les notifications push
+self.addEventListener('install', (event) => {
+  console.log('Service Worker installed');
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  console.log('Service Worker activated');
+});
+
+self.addEventListener('push', (event) => {
+  const data = event.data.json();
+  
+  const options = {
+    body: data.body,
+    icon: '/icon.png',
+    badge: '/badge.png',
+    vibrate: [200, 100, 200],
+    data: {
+      url: data.url || '/',
+      id: data.id
+    },
+    actions: [
+      {
+        action: 'view',
+        title: 'Voir'
+      },
+      {
+        action: 'pay',
+        title: 'Payer maintenant'
+      }
+    ]
+  };
+  
+  event.waitUntil(
+    self.registration.showNotification(data.title, options)
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  
+  if (event.action === 'pay') {
+    // Ouvrir la page de paiement
+    clients.openWindow('/payments/' + event.notification.data.id);
+  } else {
+    clients.openWindow(event.notification.data.url);
+  }
+});
+💬 5. Service SMS (intégration externe)
+src/services/smsService.js
+javascript
+const axios = require('axios');
+
+class SMSService {
+  constructor() {
+    this.apiUrl = process.env.SMS_API_URL;
+    this.apiKey = process.env.SMS_API_KEY;
+  }
+
+  async sendSMS(phoneNumber, message) {
+    try {
+      // Format phone number (ex: 221781234567)
+      const formattedPhone = this.formatPhoneNumber(phoneNumber);
+      
+      const response = await axios.post(this.apiUrl, {
+        to: formattedPhone,
+        message: message,
+        api_key: this.apiKey,
+        sender: 'CREDITALIM'
+      }, {
+        headers: {
+          'Content-Type': 'application/json'
+        }
+      });
+      
+      console.log(`SMS envoyé à ${phoneNumber}: ${message.substring(0, 50)}...`);
+      return response.data;
+    } catch (error) {
+      console.error('Erreur envoi SMS:', error);
+      return null;
+    }
+  }
+
+  async sendPaymentReminder(user, amount, dueDate) {
+    const message = `Rappel: Votre paiement de ${amount} FCFA est dû le ${dueDate}. Payez via l'application.`;
+    return this.sendSMS(user.phone, message);
+  }
+
+  async sendLatePaymentAlert(user, amount) {
+    const message = `URGENT: Vous avez un retard de paiement de ${amount} FCFA. Veuillez régulariser immédiatement.`;
+    return this.sendSMS(user.phone, message);
+  }
+
+  async sendNewOfferAlert(user, offer) {
+    const message = `Nouvelle offre: ${offer.product_name} - ${offer.price_credit} FCFA. Inscrivez-vous sur l'application!`;
+    return this.sendSMS(user.phone, message);
+  }
+
+  formatPhoneNumber(phone) {
+    // Supprimer les espaces, tirets, etc.
+    let cleaned = phone.replace(/\s+/g, '').replace(/-/g, '');
+    
+    // Si commence par +221, garder
+    if (cleaned.startsWith('+221')) {
+      return cleaned;
+    }
+    
+    // Si commence par 221 sans +
+    if (cleaned.startsWith('221')) {
+      return '+' + cleaned;
+    }
+    
+    // Si commence par 0, remplacer par +221
+    if (cleaned.startsWith('0')) {
+      return '+221' + cleaned.substring(1);
+    }
+    
+    // Sinon, ajouter +221
+    return '+221' + cleaned;
+  }
+}
+
+module.exports = new SMSService();
+🔑 6. Middleware Keycloak Auth
+src/middleware/keycloakAuth.js
+javascript
+const axios = require('axios');
+const jwksRsa = require('jwks-rsa');
+const jwt = require('jsonwebtoken');
+
+class KeycloakAuth {
+  constructor() {
+    this.keycloakUrl = process.env.KEYCLOAK_URL;
+    this.realm = process.env.KEYCLOAK_REALM;
+    this.clientId = process.env.KEYCLOAK_CLIENT_ID;
+    this.publicKey = null;
+    
+    this.init();
+  }
+
+  async init() {
+    // Récupérer la clé publique Keycloak
+    const jwksUrl = `${this.keycloakUrl}/realms/${this.realm}/protocol/openid-connect/certs`;
+    const jwksClient = jwksRsa({
+      jwksUri: jwksUrl,
+      cache: true,
+      rateLimit: true
+    });
+    
+    this.getKey = (header, callback) => {
+      jwksClient.getSigningKey(header.kid, (err, key) => {
+        if (err) {
+          callback(err);
+        } else {
+          const signingKey = key.getPublicKey();
+          callback(null, signingKey);
+        }
+      });
+    };
+  }
+
+  async verifyToken(token) {
+    return new Promise((resolve, reject) => {
+      jwt.verify(token, this.getKey, {
+        algorithms: ['RS256'],
+        issuer: `${this.keycloakUrl}/realms/${this.realm}`,
+        audience: this.clientId
+      }, (err, decoded) => {
+        if (err) {
+          reject(err);
+        } else {
+          resolve(decoded);
+        }
+      });
+    });
+  }
+
+  middleware = async (req, res, next) => {
+    const authHeader = req.headers.authorization;
+    
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'No token provided' });
+    }
+    
+    const token = authHeader.substring(7);
+    
+    try {
+      const decoded = await this.verifyToken(token);
+      req.user = {
+        id: decoded.sub,
+        email: decoded.email,
+        roles: decoded.realm_access?.roles || [],
+        ...decoded
+      };
+      next();
+    } catch (error) {
+      console.error('Token verification failed:', error);
+      return res.status(401).json({ error: 'Invalid token' });
+    }
+  }
+
+  requireRole(roles) {
+    return (req, res, next) => {
+      if (!req.user) {
+        return res.status(401).json({ error: 'Not authenticated' });
+      }
+      
+      const hasRole = roles.some(role => req.user.roles.includes(role));
+      if (!hasRole) {
+        return res.status(403).json({ error: 'Insufficient permissions' });
+      }
+      
+      next();
+    };
+  }
+}
+
+module.exports = new KeycloakAuth();
+🐘 7. PostgreSQL avec support JSONB
+init.sql
+sql
+-- Créer la base de données pour Keycloak
+CREATE DATABASE keycloak;
+GRANT ALL PRIVILEGES ON DATABASE keycloak TO credit_user;
+
+-- Se connecter à la base principale
+\c credit_alimentaire;
+
+-- Tables principales
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    keycloak_id VARCHAR(100) UNIQUE,
+    phone VARCHAR(20) UNIQUE NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    email VARCHAR(100),
+    address TEXT,
+    trust_score INTEGER DEFAULT 0,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS offers (
+    id SERIAL PRIMARY KEY,
+    product_name VARCHAR(100) NOT NULL,
+    description TEXT,
+    quantity_per_user DECIMAL(10,2) NOT NULL,
+    price_cash DECIMAL(15,0) NOT NULL,
+    price_credit DECIMAL(15,0) NOT NULL,
+    payment_mode VARCHAR(20) NOT NULL,
+    duration_value INTEGER,
+    custom_schedule JSONB,
+    max_clients INTEGER NOT NULL,
+    current_clients INTEGER DEFAULT 0,
+    start_date TIMESTAMP NOT NULL,
+    end_date TIMESTAMP,
+    due_date TIMESTAMP,
+    status VARCHAR(20) DEFAULT 'draft',
+    created_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id),
+    offer_id INTEGER REFERENCES offers(id),
+    quantity DECIMAL(10,2) NOT NULL,
+    total_amount DECIMAL(15,0) NOT NULL,
+    payment_mode VARCHAR(10) NOT NULL,
+    status VARCHAR(20) DEFAULT 'pending',
+    payment_status VARCHAR(20) DEFAULT 'unpaid',
+    payment_schedule JSONB,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+    id SERIAL PRIMARY KEY,
+    subscription_id INTEGER REFERENCES subscriptions(id),
+    amount DECIMAL(15,0) NOT NULL,
+    method VARCHAR(20) NOT NULL,
+    transaction_id VARCHAR(100),
+    status VARCHAR(20) DEFAULT 'pending',
+    paid_at TIMESTAMP,
+    validated_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Indexes pour performances
+CREATE INDEX idx_subscriptions_user ON subscriptions(user_id);
+CREATE INDEX idx_subscriptions_offer ON subscriptions(offer_id);
+CREATE INDEX idx_payments_subscription ON payments(subscription_id);
+CREATE INDEX idx_offers_status ON offers(status);
+CREATE INDEX idx_offers_dates ON offers(start_date, end_date);
+
+-- Trigger pour updated_at
+CREATE OR REPLACE FUNCTION update_updated_at_column()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = CURRENT_TIMESTAMP;
+    RETURN NEW;
+END;
+$$ language 'plpgsql';
+
+CREATE TRIGGER update_users_updated_at BEFORE UPDATE ON users
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+🚀 8. Dockerfile pour le backend
+Dockerfile
+dockerfile
+FROM node:18-alpine
+
+WORKDIR /app
+
+# Installer les dépendances système
+RUN apk add --no-cache python3 make g++
+
+# Copier package.json
+COPY package*.json ./
+
+# Installer les dépendances
+RUN npm ci --only=production
+
+# Copier le code source
+COPY . .
+
+# Créer l'utilisateur non-root
+RUN addgroup -g 1001 -S nodejs && \
+    adduser -S nodejs -u 1001
+
+USER nodejs
+
+EXPOSE 3000 3001
+
+CMD ["node", "server.js"]
+📦 9. Package.json mis à jour
+json
+{
+  "name": "credit-alimentaire-api",
+  "version": "2.0.0",
+  "description": "API avec Keycloak, PostgreSQL, Push notifications maison",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "docker:up": "docker-compose up -d",
+    "docker:down": "docker-compose down",
+    "keycloak:setup": "node scripts/setup-keycloak.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "sequelize": "^6.32.1",
+    "pg": "^8.11.0",
+    "dotenv": "^16.0.3",
+    "jsonwebtoken": "^9.0.0",
+    "jwks-rsa": "^3.0.1",
+    "axios": "^1.4.0",
+    "ws": "^8.13.0",
+    "ioredis": "^5.3.2",
+    "uuid": "^9.0.0",
+    "cors": "^2.8.5",
+    "helmet": "^7.0.0",
+    "express-rate-limit": "^6.7.0",
+    "bcrypt": "^5.1.0"
+  },
+  "devDependencies": {
+    "nodemon": "^2.0.22"
+  }
+}
+🎯 10. Script de démarrage rapide
+setup.sh
+bash
+#!/bin/bash
+
+echo "🚀 Démarrage de l'infrastructure Crédit Alimentaire"
+
+# Créer les dossiers nécessaires
+mkdir -p ssl logs
+
+# Démarrer Docker Compose
+docker-compose up -d
+
+echo "⏳ Attente du démarrage des services..."
+sleep 10
+
+# Configurer Keycloak
+echo "🔐 Configuration de Keycloak..."
+curl -X POST http://localhost:8080/admin/realms \
+  -H "Content-Type: application/json" \
+  -d @keycloak-setup.json
+
+# Initialiser la base de données
+echo "🗄️ Initialisation de la base de données..."
+docker exec -i credit_postgres psql -U credit_user -d credit_alimentaire < init.sql
+
+# Démarrer le backend
+echo "📡 Démarrage du backend..."
+npm run docker:up
+
+echo "✅ Infrastructure prête !"
+echo "📱 Keycloak: http://localhost:8080"
+echo "🚀 API: http://localhost:3000"
+echo "📡 WebSocket Push: ws://localhost:3001/push"
+✅ Points clés de cette architecture :
+100% open source - Pas de dépendance Firebase
+
+Keycloak - Auth enterprise-grade (OAuth2, OIDC)
+
+WebSocket maison - Push notifications sans tiers
+
+SMS externe - Intégration avec ton service
+
+Dockerisé - Déploiement facile sur Contabo
+
+Scalable - Redis pour les notifications cross-instance

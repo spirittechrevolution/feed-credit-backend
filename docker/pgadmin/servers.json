@@ -1,0 +1,14 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "FeedCredit PostgreSQL",
+      "Group": "Servers",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "credit_alimentaire",
+      "Username": "credit_user",
+      "SSLMode": "prefer",
+      "PassFile": "/dev/null"
+    }
+  }
+}

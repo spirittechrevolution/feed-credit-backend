@@ -1,0 +1,153 @@
+feedcredit/
+│
+├── .github/                          # CI/CD GitHub Actions
+│   ├── workflows/
+│   │   ├── deploy-backend.yml
+│   │   ├── deploy-mobile.yml
+│   │   └── tests.yml
+│   └── PULL_REQUEST_TEMPLATE.md
+│
+├── docker/                           # Configuration Docker
+│   ├── backend/
+│   │   ├── Dockerfile
+│   │   ├── entrypoint.sh
+│   │   └── healthcheck.js
+│   ├── nginx/
+│   │   ├── nginx.conf
+│   │   ├── conf.d/
+│   │   │   ├── api.conf
+│   │   │   └── websocket.conf
+│   │   └── ssl/
+│   │       ├── fullchain.pem         # (généré par Let's Encrypt)
+│   │       └── privkey.pem
+│   ├── postgres/
+│   │   ├── init.sql
+│   │   └── Dockerfile
+│   └── redis/
+│       └── redis.conf
+│
+├── backend/                          # API Node.js/Express
+│   ├── src/
+│   │   ├── config/                   # Configuration centralisée
+│   │   │   ├── index.js
+│   │   │   ├── database.js
+│   │   │   ├── keycloak.js
+│   │   │   ├── redis.js
+│   │   │   ├── sms.js
+│   │   │   └── constants.js
+│   │   │
+│   │   ├── models/                   # Modèles Sequelize
+│   │   │   ├── index.js
+│   │   │   ├── User.js
+│   │   │   ├── Offer.js
+│   │   │   ├── Subscription.js
+│   │   │   ├── Payment.js
+│   │   │   ├── NotificationToken.js
+│   │   │   └── AuditLog.js
+│   │   │
+│   │   ├── controllers/              # Logique métier
+│   │   │   ├── authController.js
+│   │   │   ├── offerController.js
+│   │   │   ├── subscriptionController.js
+│   │   │   ├── paymentController.js
+│   │   │   ├── userController.js
+│   │   │   ├── notificationController.js
+│   │   │   └── adminController.js
+│   │   │
+│   │   ├── services/                 # Services métier
+│   │   │   ├── creditService.js      # Gestion crédit/score
+│   │   │   ├── paymentService.js     # Wave/Orange Money
+│   │   │   ├── notificationService.js # Push + SMS
+│   │   │   ├── websocketService.js   # WebSocket server
+│   │   │   ├── scheduleService.js    # Cron jobs
+│   │   │   ├── trustScoreService.js  # Calcul score confiance
+│   │   │   └── reportService.js      # Génération rapports
+│   │   │
+│   │   ├── middleware/               # Middlewares Express
+│   │   │   ├── auth.js               # Keycloak auth
+│   │   │   ├── admin.js              # Vérification rôle admin
+│   │   │   ├── rateLimit.js
+│   │   │   ├── validation.js         # Validation Joi
+│   │   │   ├── logger.js
+│   │   │   └── errorHandler.js
+│   │   │
+│   │   ├── routes/                   # Routes API
+│   │   │   ├── index.js
+│   │   │   ├── authRoutes.js
+│   │   │   ├── offerRoutes.js
+│   │   │   ├── subscriptionRoutes.js
+│   │   │   ├── paymentRoutes.js
+│   │   │   ├── userRoutes.js
+│   │   │   └── adminRoutes.js
+│   │   │
+│   │   ├── validators/               # Schémas validation Joi
+│   │   │   ├── offerValidator.js
+│   │   │   ├── subscriptionValidator.js
+│   │   │   ├── paymentValidator.js
+│   │   │   └── userValidator.js
+│   │   │
+│   │   ├── utils/                    # Utilitaires
+│   │   │   ├── helpers.js
+│   │   │   ├── logger.js
+│   │   │   ├── formatters.js
+│   │   │   ├── encryption.js
+│   │   │   └── constants.js
+│   │   │
+│   │   ├── jobs/                     # Tâches planifiées (Cron)
+│   │   │   ├── paymentReminders.js   # Rappels paiement
+│   │   │   ├── updateTrustScore.js   # Mise à jour scores
+│   │   │   ├── closeExpiredOffers.js # Clôture offres expirées
+│   │   │   └── generateDailyReport.js
+│   │   │
+│   │   ├── sockets/                  # WebSocket handlers
+│   │   │   ├── index.js
+│   │   │   ├── connectionHandler.js
+│   │   │   ├── notificationHandler.js
+│   │   │   └── paymentHandler.js
+│   │   │
+│   │   └── app.js                    # Application Express
+│   │
+│   ├── tests/                        # Tests
+│   │   ├── unit/
+│   │   │   ├── services/
+│   │   │   │   ├── creditService.test.js
+│   │   │   │   └── trustScoreService.test.js
+│   │   │   └── models/
+│   │   ├── integration/
+│   │   │   ├── api/
+│   │   │   │   ├── offers.test.js
+│   │   │   │   └── payments.test.js
+│   │   │   └── database.test.js
+│   │   ├── e2e/
+│   │   │   └── fullWorkflow.test.js
+│   │   └── fixtures/
+│   │       ├── users.json
+│   │       ├── offers.json
+│   │       └── payments.json
+│   │
+│   ├── scripts/                      # Scripts utilitaires
+│   │   ├── setup-keycloak.js
+│   │   ├── seed-database.js
+│   │   ├── migrate-db.js
+│   │   ├── backup-db.sh
+│   │   └── generate-ssl.sh
+│   │
+│   ├── docs/                         # Documentation API
+│   │   ├── openapi.yaml              # Swagger
+│   │   ├── postman-collection.json
+│   │   └── api-guide.md
+│   │
+│   ├── logs/                         # Logs (gitignored)
+│   │   ├── access.log
+│   │   ├── error.log
+│   │   └── combined.log
+│   │
+│   ├── .env.example
+│   ├── .env.production
+│   ├── .env.staging
+│   ├── .eslintrc.js
+│   ├── .prettierrc
+│   ├── jest.config.js
+│   ├── package.json
+│   ├── package-lock.json
+│   └── server.js                     # Point d'entrée

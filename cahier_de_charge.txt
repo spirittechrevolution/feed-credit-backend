@@ -1,0 +1,585 @@
+Parfait ! Je vais te rédiger un **cahier des charges professionnel et complet** pour ton projet de plateforme de crédit alimentaire, en respectant toutes les spécificités que tu as définies.
+
+---
+
+# 📋 CAHIER DES CHARGES TECHNIQUE ET FONCTIONNEL
+
+## Plateforme de Crédit Alimentaire - "FeedCredit"
+
+---
+
+# 1. PRÉSENTATION GÉNÉRALE
+
+## 1.1 Contexte du projet
+
+Dans un contexte où l'accès aux produits alimentaires de qualité (poisson, viande) est essentiel mais souvent contraint par des problèmes de trésorerie immédiate, **FeedCredit** propose une solution innovante combinant :
+
+- **E-commerce alimentaire** (vente directe)
+- **Micro-crédit communautaire** (achat à crédit)
+- **Achat groupé** (tontine digitale)
+
+## 1.2 Objectifs stratégiques
+
+| Objectif | Indicateur | Cible |
+|----------|------------|-------|
+| Tester le modèle | Nombre de transactions | 50 commandes/mois |
+| Fidéliser les clients | Taux de remboursement | > 90% |
+| Scalabilité | Temps d'ajout nouvelle offre | < 5 minutes |
+| Rentabilité | Marge par commande | 15-20% |
+
+## 1.3 Cible utilisateurs
+
+### Utilisateurs finaux
+- **Ménages dakarois** (revenus moyens)
+- **Petits commerçants** (poissonniers, bouchers)
+- **Groupes de voisinage** (tontines)
+
+### Profil type
+- Âge : 25-50 ans
+- Utilise Orange Money / Wave
+- Achète en gros (10kg+)
+- Fait confiance au bouche-à-oreille
+
+---
+
+# 2. SPECIFICATIONS FONCTIONNELLES
+
+## 2.1 Modules principaux
+
+```mermaid
+graph TD
+    A[FeedCredit] --> B[Module Auth]
+    A --> C[Module Offres]
+    A --> D[Module Crédit]
+    A --> E[Module Paiement]
+    A --> F[Module Notification]
+    A --> G[Module Admin]
+    
+    B --> B1[Keycloak SSO]
+    B --> B2[Invité → User]
+    
+    C --> C1[Cash]
+    C --> C2[Crédit]
+    C --> C3[Groupe]
+    
+    D --> D1[Score confiance]
+    D --> D2[Échéancier]
+    D --> D3[Rappels auto]
+    
+    E --> E1[Wave/Orange]
+    E --> E2[Manuel]
+    
+    F --> F1[WebSocket]
+    F --> F2[SMS]
+    
+    G --> G1[CRUD offres]
+    G --> G2[Validation]
+    G --> G3[Reporting]
+```
+
+## 2.2 Détail des fonctionnalités par acteur
+
+### 👤 UTILISATEUR (Client)
+
+| Fonctionnalité | Description | Priorité |
+|----------------|-------------|----------|
+| **Inscription** | Via téléphone + vérification OTP (SMS) | P0 |
+| **Connexion** | OAuth2 via Keycloak (session persistante) | P0 |
+| **Catalogue offres** | Liste des offres actives avec filtre (cash/crédit) | P0 |
+| **Détail offre** | Prix cash, prix crédit, quantités, places restantes | P0 |
+| **Souscription** | Choix cash ou crédit, validation engagement | P0 |
+| **Mon crédit** | Dashboard : montant dû, échéances, historique | P0 |
+| **Paiement** | Intégration Wave/Orange + mode manuel | P0 |
+| **Historique** | Commandes passées, paiements effectués | P1 |
+| **Notifications** | Push (WebSocket) + SMS | P0 |
+| **Score confiance** | Visualisation de son score et avantages | P2 |
+
+### 🛠️ ADMINISTRATEUR
+
+| Fonctionnalité | Description | Priorité |
+|----------------|-------------|----------|
+| **Dashboard global** | KPIs : encours, retard, encaissé | P0 |
+| **CRUD Offres** | Créer/modifier/supprimer des offres | P0 |
+| **Configuration avancée** | Mode paiement (CASH/FULL_END_MONTH/WEEKLY/CUSTOM) | P0 |
+| **Validation clients** | Approuver/refuser les souscriptions | P0 |
+| **Suivi paiements** | Voir qui a payé, qui est en retard | P0 |
+| **Validation manuelle** | Marquer un paiement comme reçu | P0 |
+| **Gestion utilisateurs** | Blocage, ajustement score confiance | P1 |
+| **Export rapports** | CSV/PDF des transactions | P2 |
+
+## 2.3 Cas d'usage détaillés
+
+### UC-01 : Création d'une offre crédit
+
+```
+Prérequis : Admin connecté
+1. Admin clique "Nouvelle offre"
+2. Remplit formulaire :
+   - Produit (ex: "Boeuf entier 50kg")
+   - Prix cash : 250 000 FCFA
+   - Prix crédit : 275 000 FCFA (+10%)
+   - Mode crédit : FULL_END_MONTH
+   - Date échéance : 30/11/2025
+   - Max participants : 10
+3. Validation → Offre publiée
+4. Notification push + SMS envoyée à tous les utilisateurs
+```
+
+### UC-02 : Souscription à une offre crédit
+
+```
+Prérequis : Utilisateur connecté, offre active
+1. Utilisateur consulte le catalogue
+2. Sélectionne offre "Boeuf 50kg"
+3. Choisit "Paiement crédit"
+4. Confirme sa participation
+5. Statut : "En attente validation admin"
+6. Admin reçoit notification
+7. Admin valide (si places disponibles + client fiable)
+8. Statut passe à "Approuvé"
+```
+
+### UC-03 : Paiement échéance
+
+```
+Prérequis : Souscription approuvée, échéance approche
+1. J-5 : Notification push + SMS "Rappel paiement"
+2. J-2 : Deuxième rappel
+3. Jour J : Dernier rappel
+4. Utilisateur clique "Payer" dans l'application
+5. Choisit Wave ou Orange Money
+6. Redirection vers l'application mobile money
+7. Confirmation paiement
+8. Statut passe à "Payé"
+```
+
+### UC-04 : Gestion des impayés
+
+```
+Prérequis : Date échéance dépassée, non-paiement
+1. J+1 : Statut passe à "LATE"
+2. Notification push + SMS d'alerte
+3. Admin voit le retard dans dashboard
+4. Score confiance utilisateur diminue
+5. Si 2 retards consécutifs : blocage automatique
+```
+
+---
+
+# 3. SPECIFICATIONS TECHNIQUES
+
+## 3.1 Architecture globale
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        CLIENT (Mobile/Web)                   │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │
+│  │   Flutter   │  │  WebSocket  │  │  Service Worker     │  │
+│  │   (iOS/     │◄─┤  (push)     │  │  (notifications)    │  │
+│  │    Android) │  └─────────────┘  └─────────────────────┘  │
+│  └──────┬──────┘                                            │
+└─────────┼───────────────────────────────────────────────────┘
+          │ HTTPS / WSS
+          ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    REVERSE PROXY (Nginx)                     │
+│                   SSL Termination + Rate Limit               │
+└─────────┬───────────────────────────────────────────────────┘
+          │
+          ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    BACKEND (Node.js/Express)                 │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────┐  │
+│  │   REST API  │  │ WebSocket   │  │  Cron Jobs          │  │
+│  │   Port 3000 │  │ Server 3001 │  │  (rappel auto)      │  │
+│  └─────────────┘  └─────────────┘  └─────────────────────┘  │
+└─────────┬───────────────────────────────────────────────────┘
+          │
+    ┌─────┴─────┬─────────────┬─────────────┐
+    ▼           ▼             ▼             ▼
+┌────────┐ ┌────────┐   ┌────────┐   ┌────────────┐
+│PostgreSQL│ │ Redis │   │Keycloak│   │SMS Service │
+│ (Données)│ │(Cache/ │   │ (Auth) │   │ (Externe)  │
+│         │ │ Queue) │   │        │   │            │
+└────────┘ └────────┘   └────────┘   └────────────┘
+```
+
+## 3.2 Stack technologique détaillée
+
+| Composant | Technologie | Version | Justification |
+|-----------|-------------|---------|----------------|
+| **Backend** | Node.js + Express | 18.x | Léger, performant, écosystème riche |
+| **Base de données** | PostgreSQL | 15.x | JSONB pour échéanciers, fiable |
+| **Cache / Queue** | Redis | 7.x | Notifications cross-instance |
+| **Auth** | Keycloak | 22.x | Open source, OIDC, gestion utilisateurs |
+| **Reverse proxy** | Nginx | 1.24 | SSL, load balancing |
+| **Mobile** | Flutter | 3.x | Cross-platform, performant |
+| **Containerisation** | Docker + Docker Compose | - | Déploiement reproductible |
+| **Serveur** | Contabo VPS | - | Rapport qualité/prix |
+
+## 3.3 Base de données - Modèle relationnel
+
+```sql
+-- Structure simplifiée (complète dans l'annexe)
+
+TABLE users (
+    id SERIAL PRIMARY KEY,
+    keycloak_id VARCHAR(100) UNIQUE,
+    phone VARCHAR(20) UNIQUE NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    trust_score INTEGER DEFAULT 0,
+    is_blocked BOOLEAN DEFAULT false
+);
+
+TABLE offers (
+    id SERIAL PRIMARY KEY,
+    product_name VARCHAR(100) NOT NULL,
+    price_cash DECIMAL(15,0),
+    price_credit DECIMAL(15,0),
+    payment_mode VARCHAR(20), -- CASH|FULL_END_MONTH|WEEKLY|CUSTOM
+    custom_schedule JSONB, -- [{week:1, amount:10000}]
+    max_clients INTEGER,
+    current_clients INTEGER DEFAULT 0,
+    due_date TIMESTAMP,
+    status VARCHAR(20) -- draft|active|closed
+);
+
+TABLE subscriptions (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id),
+    offer_id INTEGER REFERENCES offers(id),
+    total_amount DECIMAL(15,0),
+    status VARCHAR(20), -- pending|approved|active|completed|late
+    payment_schedule JSONB -- Échéancier calculé
+);
+
+TABLE payments (
+    id SERIAL PRIMARY KEY,
+    subscription_id INTEGER REFERENCES subscriptions(id),
+    amount DECIMAL(15,0),
+    method VARCHAR(20), -- wave|orange|manual
+    transaction_id VARCHAR(100),
+    status VARCHAR(20) -- pending|completed|failed
+);
+```
+
+## 3.4 API - Endpoints principaux
+
+### Authentification (Keycloak proxy)
+
+| Méthode | Endpoint | Description |
+|---------|----------|-------------|
+| POST | `/auth/login` | Login → redirect Keycloak |
+| POST | `/auth/logout` | Déconnexion |
+| GET | `/auth/userinfo` | Infos utilisateur |
+| POST | `/auth/refresh` | Rafraîchir token |
+
+### Offres
+
+| Méthode | Endpoint | Rôle | Description |
+|---------|----------|------|-------------|
+| GET | `/api/offers` | User | Liste offres actives |
+| GET | `/api/offers/:id` | User | Détail offre |
+| POST | `/api/offers` | Admin | Créer offre |
+| PUT | `/api/offers/:id` | Admin | Modifier offre |
+| DELETE | `/api/offers/:id` | Admin | Supprimer offre |
+
+### Souscriptions
+
+| Méthode | Endpoint | Rôle | Description |
+|---------|----------|------|-------------|
+| POST | `/api/subscriptions` | User | Souscrire |
+| GET | `/api/subscriptions/my` | User | Mes souscriptions |
+| GET | `/api/subscriptions/:offerId` | Admin | Liste souscripteurs |
+| PUT | `/api/subscriptions/:id/approve` | Admin | Approuver |
+| PUT | `/api/subscriptions/:id/reject` | Admin | Rejeter |
+
+### Paiements
+
+| Méthode | Endpoint | Rôle | Description |
+|---------|----------|------|-------------|
+| POST | `/api/payments/initiate` | User | Initier paiement |
+| POST | `/api/payments/callback` | - | Webhook Wave/Orange |
+| PUT | `/api/payments/:id/validate` | Admin | Validation manuelle |
+| GET | `/api/payments/stats` | Admin | Statistiques |
+
+### Notifications (WebSocket)
+
+| Événement | Direction | Description |
+|-----------|-----------|-------------|
+| `notification:new_offer` | Server → Client | Nouvelle offre dispo |
+| `notification:payment_reminder` | Server → Client | Rappel paiement |
+| `notification:payment_confirmed` | Server → Client | Paiement reçu |
+| `notification:subscription_approved` | Server → Client | Souscription validée |
+| `ping/pong` | Bidirectionnel | Keepalive |
+
+---
+
+# 4. SPECIFICATIONS FONCTIONNELLES AVANCÉES
+
+## 4.1 Gestion du crédit - Règles métier
+
+### Règle R-CR-01 : Score de confiance
+
+```
+Initial : 0
++5 par paiement à temps
+-10 par retard
+-20 par blocage
+Seuil blocage : < -30
+```
+
+### Règle R-CR-02 : Plafond de crédit
+
+```
+Plafond = (Score + 50) * 1000 FCFA
+Max initial : 50 000 FCFA
+Max après 6 mois : 500 000 FCFA
+```
+
+### Règle R-CR-03 : Acompte obligatoire
+
+```
+Si score < 20 → acompte 50%
+Si score entre 20 et 50 → acompte 30%
+Si score > 50 → acompte 0% (confiance totale)
+```
+
+## 4.2 Gestion des offres groupées (tontine digitale)
+
+### Fonctionnalité Tontine
+
+```yaml
+Type: "GROUPE"
+Participants: 10
+Montant total: 500 000 FCFA
+Part par personne: 50 000 FCFA
+Tour de rôle: Hebdomadaire
+Rotation: Aléatoire (ou volontaire)
+```
+
+**Flow :**
+1. Admin crée offre "GROUPE"
+2. 10 personnes s'inscrivent
+3. Paiement hebdomadaire de 5000 FCFA
+4. Chaque semaine, un membre reçoit 50 000 FCFA
+5. Livraison au membre qui reçoit le paiement
+
+## 4.3 Système de notifications multi-canaux
+
+| Canal | Priorité | Quand | Contenu type |
+|-------|----------|-------|--------------|
+| **Push (WebSocket)** | Haute | Temps réel | "Offre disponible", "Paiement reçu" |
+| **SMS** | Moyenne | Rappels J-5, J-2, J | "Rappel échéance X FCFA" |
+| **Email** | Basse | Confirmations | "Bienvenue", "Récapitulatif mensuel" |
+
+---
+
+# 5. CONTRAINTES ET EXIGENCES
+
+## 5.1 Performance
+
+| Métrique | Cible | Seuil critique |
+|----------|-------|----------------|
+| Temps réponse API (95e percentile) | < 200ms | > 500ms |
+| Temps d'envoi push notification | < 1s | > 3s |
+| Disponibilité | 99.5% | < 99% |
+| Concurrence utilisateurs | 100 | 500 |
+
+## 5.2 Sécurité
+
+| Exigence | Solution |
+|----------|----------|
+| Authentification | Keycloak (OIDC) |
+| Chiffrement | TLS 1.3 (HTTPS/WSS) |
+| Données sensibles | Chiffrement au repos (AES-256) |
+| Rate limiting | 100 requêtes/minute par IP |
+| Logs d'audit | Conservation 1 an |
+| Protection DDoS | Cloudflare (optionnel) |
+
+## 5.3 Conformité légale (Sénégal)
+
+| Référence | Exigence |
+|-----------|----------|
+| **ARTP** | Déclaration service de paiement |
+| **CNIL** | Consentement données personnelles |
+| **Code des Obligations** | Contrat de prêt explicite |
+| **OHADA** | Acte uniforme crédit |
+
+### Mentions légales obligatoires dans l'application :
+- Conditions générales de vente
+- Politique de confidentialité
+- Modalités de rétractation (14 jours)
+- Information sur les frais de crédit
+
+---
+
+# 6. PHASES DE DEVELOPPEMENT
+
+## Phase 0 : Infrastructure (Semaine 1)
+
+```yaml
+Durée: 5 jours
+Livrables:
+  - Serveur Contabo provisionné
+  - Docker + Docker Compose installé
+  - PostgreSQL + Keycloak opérationnels
+  - Certificats SSL générés
+```
+
+## Phase 1 : MVP (Semaines 2-3)
+
+```yaml
+Durée: 10 jours
+Fonctionnalités:
+  - Authentification Keycloak (login/token)
+  - CRUD offres (admin)
+  - Catalogue offres (user)
+  - Souscription cash uniquement
+  - Paiement manuel (admin valide)
+  - Dashboard admin basique
+```
+
+## Phase 2 : Crédit (Semaines 4-5)
+
+```yaml
+Durée: 10 jours
+Fonctionnalités:
+  - Souscription crédit (FULL_END_MONTH)
+  - Calcul échéancier
+  - Score confiance
+  - Validation admin des souscriptions
+  - Rappels notifications
+  - Intégration Wave/Orange Money
+```
+
+## Phase 3 : Avancées (Semaines 6-7)
+
+```yaml
+Durée: 10 jours
+Fonctionnalités:
+  - Mode crédit WEEKLY et CUSTOM
+  - Offres groupées (tontine)
+  - WebSocket push notifications
+  - Service SMS externe
+  - Export rapports
+```
+
+## Phase 4 : Tests & Déploiement (Semaine 8)
+
+```yaml
+Durée: 5 jours
+Activités:
+  - Tests unitaires (Jest)
+  - Tests intégration
+  - Tests charge (k6)
+  - Recette utilisateurs (groupe de 10)
+  - Déploiement production
+```
+
+---
+
+# 7. INDICATEURS DE SUCCES (KPI)
+
+## 7.1 KPIs techniques
+
+| Indicateur | Cible | Mesure |
+|------------|-------|--------|
+| Uptime | 99.5% | Monitoring Prometheus |
+| Temps de réponse API | < 200ms | Grafana |
+| Taux de delivery notifications | > 95% | Logs application |
+| Temps de résolution incident | < 4h | Ticketing |
+
+## 7.2 KPIs business
+
+| Indicateur | Mois 1 | Mois 3 | Mois 6 |
+|------------|--------|--------|--------|
+| Utilisateurs actifs | 20 | 100 | 500 |
+| Taux de conversion (visiteur → client) | 30% | 40% | 50% |
+| Taux de remboursement crédit | 90% | 92% | 95% |
+| Panier moyen | 50k FCFA | 75k FCFA | 100k FCFA |
+| Chiffre d'affaires | 1M FCFA | 7.5M FCFA | 50M FCFA |
+
+---
+
+# 8. ANNEXES
+
+## 8.1 Glossaire
+
+| Terme | Définition |
+|-------|-------------|
+| **Acompte** | Paiement initial obligatoire selon score |
+| **Échéancier** | Calendrier des paiements à effectuer |
+| **Score confiance** | Note calculée basée sur historique paiement |
+| **Tontine digitale** | Groupe d'achat avec paiement tournant |
+| **Wave/Orange Money** | Services Mobile Money au Sénégal |
+
+## 8.2 Exemples d'offres
+
+### Offre type 1 : Crédit fin de mois
+
+```json
+{
+  "product_name": "Boeuf 10kg",
+  "price_cash": 50000,
+  "price_credit": 55000,
+  "payment_mode": "FULL_END_MONTH",
+  "due_date": "2025-12-31",
+  "max_clients": 10
+}
+```
+
+### Offre type 2 : Crédit hebdomadaire
+
+```json
+{
+  "product_name": "Poisson 20kg",
+  "price_cash": 80000,
+  "price_credit": 88000,
+  "payment_mode": "WEEKLY",
+  "duration_value": 4,
+  "max_clients": 5
+}
+```
+
+### Offre type 3 : Personnalisé
+
+```json
+{
+  "product_name": "Mouton Tabaski",
+  "price_cash": 250000,
+  "price_credit": 275000,
+  "payment_mode": "CUSTOM",
+  "custom_schedule": [
+    {"week": 1, "amount": 50000},
+    {"week": 2, "amount": 50000},
+    {"week": 3, "amount": 50000},
+    {"week": 4, "amount": 125000}
+  ],
+  "max_clients": 20
+}
+```
+
+---
+
+## ✅ Validation du cahier des charges
+
+| Critère | Statut |
+|---------|--------|
+| Respect idée initiale (crédit + achat groupé) | ✅ |
+| Architecture Docker + Keycloak | ✅ |
+| Push notifications maison | ✅ |
+| SMS externe | ✅ |
+| Scalable sur Contabo | ✅ |
+| Budget maîtrisé | ✅ |
+
+---
+
+**Document version :** 1.0  
+**Date :** 12 Avril 2026  
+**Prochaines étapes :**  
+1. Validation du CDC par les parties prenantes  
+2. Setup environnement Docker  
+3. Démarrage Phase 0 (infrastructure)
+
+Tu veux que je détaille une partie spécifique ? (ex: maquettes UI, script d'installation complet, ou plan de test)

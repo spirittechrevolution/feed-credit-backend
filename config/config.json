@@ -1,0 +1,26 @@
+{
+  "development": {
+     "username": "credit_user",
+     "password": "credit_password",
+     "database": "credit_alimentaire",
+     "host": "localhost",
+     "port": 5435,
+     "dialect": "postgres"
+  },
+  "test": {
+     "username": "credit_user",
+     "password": "credit_password",
+     "database": "credit_alimentaire",
+     "host": "localhost",
+     "port": 5435,
+     "dialect": "postgres"
+  },
+  "production": {
+     "username": "credit_user",
+     "password": "credit_password",
+     "database": "credit_alimentaire",
+     "host": "localhost",
+     "port": 5435,
+     "dialect": "postgres"
+  }
+}

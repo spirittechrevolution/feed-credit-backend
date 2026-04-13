@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.production
+.env.staging
+backend/logs/
+coverage/
+dist/
+*.log
+docker/nginx/ssl/*.pem
