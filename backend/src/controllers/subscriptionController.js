@@ -215,4 +215,53 @@ function buildPaymentSchedule(offer, totalAmount, depositAmount) {
   return schedule;
 }
 
-module.exports = { subscribe, mySubscriptions, listByOffer, approveSubscription, rejectSubscription };
+/**
+ * GET /api/subscriptions/:id — Détail d'une souscription (commande)
+ */
+async function getSubscriptionDetail(req, res, next) {
+  try {
+    const user = await User.findOne({ where: { keycloak_id: req.user.id } });
+    if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
+    const subscription = await Subscription.findOne({
+      where: { id: req.params.id, user_id: user.id },
+      include: [
+        { model: Offer, as: 'offer' },
+        { model: Payment, as: 'payments' },
+      ],
+    });
+    if (!subscription) return res.status(404).json({ error: 'Souscription introuvable' });
+    res.json(subscription);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /api/subscriptions/:id/refund — Statut de remboursement
+ */
+async function getRefundStatus(req, res, next) {
+  try {
+    const user = await User.findOne({ where: { keycloak_id: req.user.id } });
+    if (!user) return res.status(404).json({ error: 'Utilisateur introuvable' });
+    const subscription = await Subscription.findOne({
+      where: { id: req.params.id, user_id: user.id },
+      include: [{ model: Payment, as: 'payments' }],
+    });
+    if (!subscription) return res.status(404).json({ error: 'Souscription introuvable' });
+    const total = Number(subscription.total_amount);
+    const paid = subscription.payments
+      .filter(p => p.status === 'VALIDATED')
+      .reduce((sum, p) => sum + Number(p.amount), 0);
+    const percent = total > 0 ? Math.round((paid / total) * 100) : 0;
+    res.json({
+      total,
+      paid,
+      remaining: total - paid,
+      percent,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { subscribe, mySubscriptions, listByOffer, approveSubscription, rejectSubscription, getSubscriptionDetail, getRefundStatus };
